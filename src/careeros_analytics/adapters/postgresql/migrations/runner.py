@@ -50,7 +50,7 @@ class SqlMigrations:
         with self._engine.begin() as connection:
             lock_schema(connection)
             ledger.create(connection, checkfirst=True)
-            revisions = tuple(connection.scalars(select(ledger.c.revision)))
+            revisions: tuple[str, ...] = tuple(connection.scalars(select(ledger.c.revision)))
             if not revisions:
                 observations.create(connection)
                 connection.execute(ledger.insert().values(revision=HEAD))
