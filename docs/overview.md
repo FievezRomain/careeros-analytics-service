@@ -58,9 +58,36 @@ data is retained to preserve replay identity. The migration runner's
 `downgrade` removes the Analytics ledger and its observations.
 Logs carry only service, correlation and response status.
 
-## Reporting example
+## V1-042 owned funnel
 
-For one authorized user journey, the service can derive a funnel such as: 42 jobs analyzed, 12 shortlisted, 5 resumes validated, 3 applications submitted and 1 interview recorded. It stores the metric dimensions and aggregate counts, not the raw resume or application text.
+`GET /v1/analytics/funnel?from=2026-01-01&to=2026-02-01` requires
+`analytics:funnel:read`. The signed bearer supplies the account and tenant.
+Dates are UTC calendar days with an inclusive start and exclusive end.
+The report scope is `owned_lifecycle_observations`.
+
+| Stage | First observed milestone |
+| --- | --- |
+| Detected | A qualifying recommendation from Matching |
+| Saved | An explicit save event |
+| Applied | An application recorded as submitted |
+| Interviewed | An application recorded at interview |
+| Offered | An application recorded at offer |
+| Accepted | An explicit acceptance of an offer |
+
+Current inputs provide detection, submission, interview and offer facts.
+Save and acceptance counts are unavailable until their sources supply those
+facts. A family with no observations is unavailable. A gap or unresolved
+correction in an owned application history makes application metrics
+unavailable while other sources can still report. Usable input may show
+zero for a stage with no first occurrence in the period.
+
+Application counts use the first effective stage per application, across
+phases and periods. Late corrections recalculate the original observation's
+period. For each adjacent conversion, the denominator is the first source
+milestones in the period. The numerator is the portion of that cohort with
+a first target milestone later in the sequence and inside the same period.
+The result uses a fraction from 0 to 1 or an unavailable value. The historical
+cohort and period describe the scope of the result.
 
 ## Contract rules
 

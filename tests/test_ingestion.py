@@ -15,6 +15,7 @@ from careeros_analytics.adapters.http import create_app
 from careeros_analytics.adapters.postgresql.migrations.runner import SqlMigrations
 from careeros_analytics.adapters.postgresql.store import SqlLifecycle
 from careeros_analytics.application.ingestion import Actor, IngestLifecycle
+from careeros_analytics.application.reporting import ReadFunnel
 from careeros_analytics.application.startup import StartAnalytics
 
 PATH = "/v1/internal/lifecycle-events/"
@@ -29,6 +30,16 @@ class Identity:
         match token:
             case "fixture-recommendations":
                 return Actor(account_id=OWNER, tenant_id=TENANT, scopes=frozenset({MATCH_SCOPE}))
+            case "fixture-funnel":
+                return Actor(
+                    account_id=OWNER, tenant_id=TENANT, scopes=frozenset({"analytics:funnel:read"})
+                )
+            case "fixture-other-funnel":
+                return Actor(
+                    account_id=UUID(int=19),
+                    tenant_id=TENANT,
+                    scopes=frozenset({"analytics:funnel:read"}),
+                )
             case "fixture-applications":
                 return Actor(account_id=OWNER, tenant_id=TENANT, scopes=frozenset({APP_SCOPE}))
             case _:
@@ -57,6 +68,7 @@ def client(engine: Engine) -> Iterator[TestClient]:
         StartAnalytics(SqlMigrations(engine)),
         Identity(),
         engine.dispose,
+        reporting=ReadFunnel(SqlLifecycle(engine)),
     )
     with TestClient(app) as client:
         yield client
@@ -139,6 +151,35 @@ def test_http_contract_is_owned_and_redacted(
     assert client.put(path, json=body, headers=headers).status_code == 204
 
 
+def test_funnel_reads_the_authenticated_account(client: TestClient) -> None:
+    body = recommendation()
+    inserted = client.put(
+        PATH + body["id"],
+        json=body,
+        headers={"Authorization": "Bearer fixture-recommendations"},
+    )
+    assert inserted.status_code == 204
+
+    params = {"from": "2026-11-29", "to": "2026-11-30"}
+    route = "/v1/analytics/funnel"
+    assert (
+        client.get(
+            route, params=params, headers={"Authorization": "Bearer fixture-recommendations"}
+        ).status_code
+        == 403
+    )
+    owner = client.get(route, params=params, headers={"Authorization": "Bearer fixture-funnel"})
+    assert owner.status_code == 200
+    assert owner.json()["period"] == params
+    assert owner.json()["counts"]["detected"] == 1
+    assert body["data"]["recommendationId"] not in owner.text
+    other = client.get(
+        route, params=params, headers={"Authorization": "Bearer fixture-other-funnel"}
+    )
+    assert other.status_code == 200
+    assert other.json()["counts"]["detected"] is None
+
+
 def test_migration_upgrade_and_rollback(engine: Engine) -> None:
     migrations = SqlMigrations(engine)
     assert not migrations.verify()
@@ -168,6 +209,7 @@ def test_incomplete_schema_refuses_startup(engine: Engine) -> None:
         StartAnalytics(migrations),
         Identity(),
         engine.dispose,
+        reporting=ReadFunnel(SqlLifecycle(engine)),
     )
     with pytest.raises(RuntimeError, match="schema is incomplete"), TestClient(app):
         pytest.fail("Application must refuse startup")
