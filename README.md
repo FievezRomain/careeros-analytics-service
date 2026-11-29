@@ -4,8 +4,8 @@ Produce privacy-conscious aggregates and operational metrics for the job-search 
 
 ## Scope
 
-- **Owns:** Derived aggregates, metric definitions and non-identifying reporting views.
-- **Inputs:** Minimized lifecycle events and authorized reporting queries.
+- **Owns:** Minimized lifecycle observations and derived reporting data.
+- **Inputs:** Owned recommendation events and minimized application status events.
 - **Outputs:** Aggregated indicators without raw CV or application content.
 - **Dependencies:** versioned events from operational services.
 
@@ -17,9 +17,18 @@ This public repository must never contain secrets, real resumes, real applicatio
 
 See [docs/overview.md](docs/overview.md) and the central [CareerOS workspace](https://github.com/FievezRomain/careeros-workspace).
 
-## Status
+## Local development
 
-Architecture and security baseline. Functional implementation will be added incrementally with tests and versioned contracts.
+```powershell
+uv sync --locked --all-groups
+Copy-Item .env.example .env
+uv run uvicorn careeros_analytics.bootstrap:create --factory --no-access-log
+```
+
+Configure a dedicated Analytics PostgreSQL database and the trusted OpenID
+Connect issuer. Startup applies and verifies the owned schema. Run
+`uv run pytest` locally or set `TEST_ANALYTICS_DATABASE_URL` to a disposable
+PostgreSQL database ending in `_test` to exercise the production adapter.
 
 ## License
 
