@@ -5,7 +5,7 @@ Produce privacy-conscious aggregates and operational metrics for the job-search 
 ## Scope
 
 - **Owns:** Minimized lifecycle observations and derived reporting data.
-- **Inputs:** Owned recommendation events and minimized application status events.
+- **Inputs:** Owned recommendation events, minimized application status events and authorized funnel queries.
 - **Outputs:** Aggregated indicators without raw CV or application content.
 - **Dependencies:** versioned events from operational services.
 

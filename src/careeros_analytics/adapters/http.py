@@ -2,10 +2,11 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Protocol
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
@@ -14,7 +15,9 @@ from starlette.middleware.base import RequestResponseEndpoint
 from careeros_analytics.adapters.events import LifecycleEvent
 from careeros_analytics.application.ingestion import Actor, Forbidden, IngestLifecycle
 from careeros_analytics.application.ports import ReplayConflict, StorageUnavailable
+from careeros_analytics.application.reporting import InvalidPeriod, ReadFunnel
 from careeros_analytics.application.startup import StartAnalytics
+from careeros_analytics.domain.funnel import FunnelReport, Period
 
 logger = logging.getLogger("careeros.analytics")
 
@@ -33,7 +36,12 @@ class EventIdMismatch(Exception):
 
 FAILURES: dict[type[Exception], tuple[int, str, str]] = {
     AuthenticationRequired: (401, "AUTHENTICATION_REQUIRED", "A valid access token is required."),
-    Forbidden: (403, "FORBIDDEN", "This actor cannot ingest events in this context."),
+    Forbidden: (403, "FORBIDDEN", "This actor cannot perform the requested operation."),
+    InvalidPeriod: (
+        422,
+        "INVALID_FUNNEL_PERIOD",
+        "Provide a start date before the exclusive end date.",
+    ),
     EventIdMismatch: (422, "EVENT_ID_MISMATCH", "The path and envelope event IDs must match."),
     ReplayConflict: (409, "LIFECYCLE_EVENT_CONFLICT", "This fact conflicts with a recorded event."),
     StorageUnavailable: (503, "UNAVAILABLE", "Analytics storage is temporarily unavailable."),
@@ -73,6 +81,8 @@ def create_app(
     startup: StartAnalytics,
     identity: Identity,
     close: Callable[[], None],
+    *,
+    reporting: ReadFunnel,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -103,7 +113,12 @@ def create_app(
     async def invalid(request: Request, error: RequestValidationError) -> Response:
         if any(item["type"] == "json_invalid" for item in error.errors()):
             return problem(request, 400, "MALFORMED_JSON", "Provide a valid JSON envelope.")
-        return problem(request, 422, "VALIDATION_FAILED", "Provide a supported lifecycle envelope.")
+        detail = (
+            "Provide valid reporting dates."
+            if request.method == "GET"
+            else "Provide a supported lifecycle envelope."
+        )
+        return problem(request, 422, "VALIDATION_FAILED", detail)
 
     @app.exception_handler(HTTPException)
     async def http_failure(request: Request, error: HTTPException) -> Response:
@@ -153,6 +168,18 @@ def create_app(
         if app.state.ready:
             return JSONResponse({"status": "ready"})
         return problem(request, 503, "UNAVAILABLE", "Analytics is starting.")
+
+    @app.get("/v1/analytics/funnel")
+    def funnel(
+        actor: Annotated[Actor, Depends(authenticate)],
+        start: Annotated[str, Query(alias="from", pattern=r"^\d{4}-\d{2}-\d{2}$")],
+        end: Annotated[str, Query(alias="to", pattern=r"^\d{4}-\d{2}-\d{2}$")],
+    ) -> FunnelReport:
+        try:
+            period = Period(start=date.fromisoformat(start), end=date.fromisoformat(end))
+        except ValueError:
+            raise InvalidPeriod from None
+        return reporting.report(actor, period)
 
     @app.put("/v1/internal/lifecycle-events/{event_id}", status_code=204)
     def ingest(

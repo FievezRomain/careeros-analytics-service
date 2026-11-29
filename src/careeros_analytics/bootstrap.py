@@ -9,6 +9,7 @@ from careeros_analytics.adapters.oidc import OidcVerifier
 from careeros_analytics.adapters.postgresql.migrations.runner import SqlMigrations
 from careeros_analytics.adapters.postgresql.store import SqlLifecycle
 from careeros_analytics.application.ingestion import IngestLifecycle
+from careeros_analytics.application.reporting import ReadFunnel
 from careeros_analytics.application.startup import StartAnalytics
 from careeros_analytics.settings import Settings
 
@@ -34,9 +35,11 @@ def create() -> FastAPI:
         str(config.oidc_issuer).rstrip("/"),
         config.oidc_audience,
     )
+    store = SqlLifecycle(engine)
     return create_app(
-        IngestLifecycle(SqlLifecycle(engine)),
+        IngestLifecycle(store),
         StartAnalytics(SqlMigrations(engine)),
         identity,
         engine.dispose,
+        reporting=ReadFunnel(store),
     )
